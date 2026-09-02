@@ -839,7 +839,7 @@ public function getFilteredEpisodes(string|null $matchtype = null, string|null $
         if (curl_errno($ch)) {
             return false;
         }
-        curl_close($ch);
+        // curl_close($ch); #deprecated
         
         return $result;
     }

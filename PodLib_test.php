@@ -12,10 +12,9 @@ final class PodLib_test extends TestCase
 
     private $validFeeds = [ 
         "https://das-a.ch/feed/mp3",
+        "https://anchor.fm/s/ff12712c/podcast/rss",
         "https://geschichteeuropas.podigee.io/feed/mp3",
-        "https://heldendumm.de/feed/podcast",
-        "https://feed.schwarz-code-gold.de",
-        "https://podcastpastete.de/feed/mp3/"
+        "https://heldendumm.de/feed/podcast"
         ];
     private $validUrlButNotAFeed = "https://das-a.ch";
     private $invalidUrl = "xxx";

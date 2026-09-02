@@ -463,12 +463,10 @@ class PodcastDBWrapper {
     }
 
     public function try_and_fetch_alternative_tags($episode) {
+        $regex_exclude = "!#([0-9A-F]{3}){1,2}(?=(?:\s|$|[^\w]:?)=?)!i";
         $tags = [];
         $from = "";
         $report = [];
-        $regex_exclude = "!#([0-9A-F]{3}){1,2}(?=(?:\s|$|[^\w]:?)=?)!i";
-
-        // No tags?
 
         // 1. All of these checks need to be tested against description, then against shownotes
         foreach ([$episode->get_stripped_description($keep_urls = true), $episode->get_stripped_shownotes($keep_urls = true)] as $idx => $haystack):
@@ -484,20 +482,21 @@ class PodcastDBWrapper {
             );
             #endif;
             if (!empty($step_tags)) $report[] = array("episode" => $episode->getTitle(), "tags" => $step_tags, "pattern" => "[1.1.".($idx+1)."] #tag1, #tag 2, #tag X");
-            $tags += $step_tags; $step_tags = []; 
-
+            $tags = array_merge($tags, $step_tags); $step_tags = [];
             // 1.2  trying to fetch hashtags in description (round two with shownotes), then in shownotes – 
             //      format "Tags: hashtag, #Hashtag 2, ..."
             $step_tags = $this->find_tags_by_regex_2step(
                 $haystack = $haystack,
-                $regex = "!(?:[\s\n>]|^:?)(?:Tags|Keywords:?):(.*?)(?:\s---\s|\n|</|$:?)!ism",
+                $regex = "!(?:[\s\n>]|^:?)(?:Tags|Keywords|Schlagworte|Themen:?):(?:\s|</?p>)*(.*?)(?:\s---\s|\n|</|$:?)!ism",
                 $splitex = "/[|,\n]/",
                 $regex_exclude = $regex_exclude
             );
 
             if (!empty($step_tags)) $report[] = array("episode" => $episode->getTitle(), "tags" => $step_tags, "pattern" => "[1.2.".($idx+1)."] Tags: hashtag, #Hashtag 2, ...");
-            $tags += $step_tags; $step_tags = [];
+            $tags = array_merge($tags, $step_tags); $step_tags = [];
         endforeach;
+
+       
 
 
         // 2. Still no tags? Look on the linked website
@@ -518,7 +517,7 @@ class PodcastDBWrapper {
                     );
 
                     if (!empty($step_tags)) $report[] = array("episode" => $episode->getTitle(), "tags" => $step_tags, "pattern" => "[2.1] Tags: <meta keywords...>");
-                    $tags += $step_tags; $step_tags = [];
+                    $tags = array_merge($tags, $step_tags); $step_tags = [];
 
                     #$pattern = "!<meta[^>]*name=[\"']+keywords[\"']+[^>]*content=[\"']+([^\"^']*)[\"']+!isU";
                     // if (preg_match_all($pattern, $contents, $out)):
@@ -532,7 +531,7 @@ class PodcastDBWrapper {
                         );
                     endif;
                     if (!empty($step_tags)) $report[] = array("episode" => $episode->getTitle(), "tags" => $step_tags, "pattern" => "[2.2] Tags: podbean-style => <a href=\".../category/...\" >");
-                    $tags += $step_tags; $step_tags = []; $step_tags = [];
+                    $tags = array_merge($tags, $step_tags); $step_tags = [];
 
                     if (empty($tags)):
                         $step_tags = $this->find_tags_by_regex_1step(
@@ -541,13 +540,15 @@ class PodcastDBWrapper {
                         );
                     endif;
                     if (!empty($step_tags)) $report[] = array("episode" => $episode->getTitle(), "tags" => $step_tags, "pattern" => "[2.3] Tags: <a href=\"...\" rel=\"tag\">(.*)</a>");
-                    $tags += $step_tags; $step_tags = [];
+                    $tags = array_merge($tags, $step_tags); $step_tags = [];
 
                 endif;
 
             endif; // check website for tags
 
         endif;
+
+        
 
         return ["tags" => $tags, "report" => $report ];
     }
