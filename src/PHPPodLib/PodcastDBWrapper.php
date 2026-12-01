@@ -68,8 +68,11 @@ class PodcastDBWrapper {
         )
     );
 
-    private $EPISODE_COLUMN_DEFINITION; 
+    private $EPISODE_COLUMN_DEFINITION;
     private $lastQueryNof;
+
+    // [podcastId => [tag, ...]] – see setEpisodeTagFilter()
+    private $episodeTagFilter = [];
 
     private function buildEPISODE_COLUMN_DEFINITION() {
         $fieldsArray = [ "podcasts.rowid as podcastid", "episodes.rowid as episodeid", "tags.rowid as tagsid", "group_concat(tags.tag, \", \")  as episodestaglist", "group_concat(tags.rowid, \", \")  as episodestagids" ];
@@ -85,6 +88,73 @@ class PodcastDBWrapper {
     public function __construct(bool $debug = false) {
         $this->debug = $debug;
         $this->EPISODE_COLUMN_DEFINITION = $this->buildEPISODE_COLUMN_DEFINITION();
+    }
+
+    // Episode tag filter =============================================================
+    //
+    // Restricts which episodes the read methods (getEpisodes, getFilteredEpisodes,
+    // getEpisodesMatchingTags, tag lists/counts) return. Nothing is filtered on import,
+    // so a changed filter takes effect immediately without re-importing.
+    //
+    // $filter: [podcastId => [tag, ...]] – an episode of a listed podcast is visible
+    // only if it carries at least one of the tags (case-insensitive). Podcasts not
+    // listed are not restricted. Pass [] to disable filtering.
+
+    public function setEpisodeTagFilter(array $filter): void {
+        $clean = [];
+        foreach ($filter as $podcastId => $tags):
+            if (!is_numeric($podcastId)) continue;
+            $tags = array_values(array_filter(array_map("trim", (array) $tags), "strlen"));
+            if (count($tags) > 0) $clean[(int) $podcastId] = $tags;
+        endforeach;
+        $this->episodeTagFilter = $clean;
+    }
+
+    public function getEpisodeTagFilter(): array {
+        return $this->episodeTagFilter;
+    }
+
+    // Returns an SQL condition that is true for every visible episode.
+    // The column names allow use in queries based on episodes or on tags2episodes.
+    public function getEpisodeTagFilterSql(string $podcastIdColumn = "episodes.podcastid", string $guidColumn = "episodes.guid"): string {
+        if (empty($this->episodeTagFilter)) return "1=1";
+
+        $parts = [$podcastIdColumn." NOT IN (".implode(",", array_keys($this->episodeTagFilter)).")"];
+        foreach ($this->episodeTagFilter as $podcastId => $tags):
+            $quoted = [];
+            foreach ($this->tagCaseVariants($tags) as $variant):
+                $quoted[] = "upper(".$this->database->quote($variant).")";
+            endforeach;
+            $parts[] = "(".$podcastIdColumn." = ".$podcastId." AND EXISTS ("
+                ."SELECT 1 FROM tags2episodes ftf_t2e JOIN tags ftf_tags ON (ftf_tags.rowid = ftf_t2e.tagid) "
+                ."WHERE ftf_t2e.episodeguid = ".$guidColumn." AND ftf_t2e.podcastid = ".$podcastId." "
+                ."AND upper(ftf_tags.tag) IN (".implode(", ", $quoted).")))";
+        endforeach;
+        return "(".implode(" OR ", $parts).")";
+    }
+
+    public function isEpisodeVisible(int $podcastId, string $guid): bool {
+        if (!isset($this->episodeTagFilter[$podcastId])) return true;
+        $result = $this->query("SELECT 1 FROM episodes WHERE episodes.podcastid = ".$podcastId
+            ." AND episodes.guid = ".$this->database->quote($guid)
+            ." AND ".$this->getEpisodeTagFilterSql()." LIMIT 1");
+        return count($result) > 0;
+    }
+
+    // SQLite's upper() only folds ASCII, so umlauts etc. would not match
+    // case-insensitively. Comparing against several casings of each tag covers
+    // the forms tags are actually stored in (ucwords/ucfirst).
+    private function tagCaseVariants(array $tags): array {
+        $variants = [];
+        foreach ($tags as $tag):
+            $lower = mb_strtolower($tag);
+            $variants[] = $tag;
+            $variants[] = $lower;
+            $variants[] = mb_strtoupper($tag);
+            $variants[] = mb_strtoupper(mb_substr($lower, 0, 1)).mb_substr($lower, 1);
+            $variants[] = mb_convert_case($lower, MB_CASE_TITLE);
+        endforeach;
+        return array_values(array_unique($variants));
     }
 
     public function query(string $query) {
@@ -110,29 +180,33 @@ class PodcastDBWrapper {
     }
 
     // Tag stuff
-    public function getAllTags(int $atLeastUsedNTimes = 0) { 
-        if ($atLeastUsedNTimes === 0) $result = $this->database->query("select * from tags order by lower(tag) ASC");
-        if ($atLeastUsedNTimes > 0) $result = $this->database->query("select count(tagid) as usage,* from tags2episodes left join tags on (tags.rowid=tagid) group by (tagid) having usage > ".$atLeastUsedNTimes." order by lower(tag) ASC");
+    private function visibleTags2EpisodesSql(): string {
+        return $this->getEpisodeTagFilterSql("tags2episodes.podcastid", "tags2episodes.episodeguid");
+    }
+
+    public function getAllTags(int $atLeastUsedNTimes = 0) {
+        if ($atLeastUsedNTimes === 0) $result = $this->database->query("select * from tags where rowid in (select tagid from tags2episodes where ".$this->visibleTags2EpisodesSql().") order by lower(tag) ASC");
+        if ($atLeastUsedNTimes > 0) $result = $this->database->query("select count(tagid) as usage,* from tags2episodes left join tags on (tags.rowid=tagid) where ".$this->visibleTags2EpisodesSql()." group by (tagid) having usage > ".$atLeastUsedNTimes." order by lower(tag) ASC");
         return array_column($result->fetchAll(), "tag");
     }
-    public function getMostCommonTags(int $limit = 25) { 
-        $result = $this->database->query("select count(tagid) as usage,* from tags2episodes left join tags on (tags.rowid=tagid) group by (tagid) order by usage DESC ". ($limit > 0 ? "LIMIT 0, ".$limit : ""));
+    public function getMostCommonTags(int $limit = 25) {
+        $result = $this->database->query("select count(tagid) as usage,* from tags2episodes left join tags on (tags.rowid=tagid) where ".$this->visibleTags2EpisodesSql()." group by (tagid) order by usage DESC ". ($limit > 0 ? "LIMIT 0, ".$limit : ""));
         return array_column($result->fetchAll(), "tag");
     }
     public function orderByUsageOfTags($tags) {
         #dump($tags);
         $select = "select count(tagid) as usage,* from tags2episodes left join tags on (tags.rowid=tagid) ";
         $order = " group by (tagid) ORDER by usage DESC";
-        $or = " WHERE upper(tag) = upper(\"".implode ("\") OR upper(tag) = upper(\"", $tags)."\")";
+        $or = " WHERE (upper(tag) = upper(\"".implode ("\") OR upper(tag) = upper(\"", $tags)."\")) AND ".$this->visibleTags2EpisodesSql();
         #die($select.$or.$order);
         $result = $this->database->query($select.$or.$order);
         return array_column($result->fetchAll(), "tag");
      }
 
-    public function getTagsByPodcast($podcast_id, $order_by_usage = true) 
+    public function getTagsByPodcast($podcast_id, $order_by_usage = true)
     {
         $select = "select count(tagid) as usage,tag from tags2episodes left join tags on (tags.rowid=tagid) ";
-        $where = " WHERE podcastid=\"".$podcast_id."\"";
+        $where = " WHERE podcastid=\"".$podcast_id."\" AND ".$this->visibleTags2EpisodesSql();
         $group = " group by (tagid) ORDER by " . ($order_by_usage ? "usage DESC" : "tag ASC");
         $result = $this->database->query($select.$where.$group);
         return $result->fetchAll();
@@ -163,7 +237,7 @@ class PodcastDBWrapper {
         endforeach;
        
 
-        $where = "(". implode(($andOrOr === true ? " AND " : " OR "), $where).")";
+        $where = "(". implode(($andOrOr === true ? " AND " : " OR "), $where).") AND ".$this->getEpisodeTagFilterSql();
 
         $query = "SELECT ".implode(", ", $this->EPISODE_COLUMN_DEFINITION)." FROM episodes LEFT JOIN tags2episodes on (episodeguid=episodes.guid) LEFT JOIN podcasts on (episodes.podcastid = podcasts.rowid) LEFT JOIN TAGS on (tagid=tags.rowid) WHERE ".$where. " GROUP BY (episodes.guid)".($order ? " ORDER BY ".$order : "");
 
@@ -180,7 +254,7 @@ class PodcastDBWrapper {
         foreach ($tags as $tag):
             $where[] = 'upper(tag) = upper("'.addslashes($tag).'")';
         endforeach;
-        $where = implode(" OR ", $where);
+        $where = "(".implode(" OR ", $where).") AND ".$this->visibleTags2EpisodesSql();
         $query = "SELECT episodes.guid as guid, episodes.link as eplink, number as epnumber, season as epseason, episodes.cover as epcover, podcasts.cover as podcover, episodes.pubdate as epdate, duration as tags  FROM tags2episodes LEFT JOIN episodes on (episodeguid=episodes.guid) LEFT JOIN podcasts on (tags2episodes.podcastid = podcasts.rowid) LEFT JOIN TAGS on (tagid=tags.rowid) WHERE ".$where. " GROUP BY (episodes.guid)";
         $results = $this->database->query($query);
         if ($results != null) return $results->fetchAll(); else return [];
@@ -213,6 +287,7 @@ class PodcastDBWrapper {
                 endif;
             endforeach;
         endif;
+        $and[] = $this->getEpisodeTagFilterSql();
         $query .= ("(".implode(") AND (", $and).")");
         $query .= " GROUP BY episodes.guid ".$order;
         
