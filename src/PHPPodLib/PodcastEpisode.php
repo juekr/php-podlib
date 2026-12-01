@@ -74,7 +74,11 @@ class PodcastEpisode {
     public function getDescription() { return $this->getMeta("description"); }
     public function getSummary() { return $this->getMeta("description"); }
     public function getEpisodeNumber() { return $this->getMeta("episode"); }
-    public function getEpisodeType() { return $this->getMeta("episodeType"); }
+    // Per Apple's podcast spec, a missing <itunes:episodeType> means "full"
+    public function getEpisodeType() {
+        $type = trim((string) $this->getMeta("episodeType"));
+        return $type === "" ? "full" : $type;
+    }
     public function getSeason() { return $this->getMeta("season"); }
     public function getLink() { return $this->getMeta("link"); }
 
