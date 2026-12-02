@@ -538,7 +538,8 @@ class PodcastDBWrapper {
     }
 
     public function try_and_fetch_alternative_tags($episode) {
-        $regex_exclude = "!#([0-9A-F]{3}){1,2}(?=(?:\s|$|[^\w]:?)=?)!i";
+        // Skip colour codes like FFF / #A1B2C3 – tested against the whole tag (hashtag captures come without "#")
+        $regex_exclude = "~^\s*#?([0-9A-F]{3}){1,2}\s*$~i";
         $tags = [];
         $from = "";
         $report = [];
@@ -548,15 +549,16 @@ class PodcastDBWrapper {
             if (empty(trim($haystack))) continue;
 
             // 1.1  trying to fetch hashtags in description (round two with shownotes), then in shownotes – 
-            //      format "#hashtag, #hashtag2, #Hashtag 3, ..."
+            //      format "#hashtag #hashtag2, #Hashtag3 ..." – like everywhere else, a hashtag
+            //      ends at the first character that can't be part of it (no spaces inside)
             #if (empty($tags)):
             $step_tags = $this->find_tags_by_regex_1step(
-                $haystack = $haystack,
-                $regex = "!#([a-zA-Z0-9-_üÜöÖäÄß\ ]{3,})(?=(?:[#,\n]{1,2}|\s{2,}|\s---\s|<|$:?)+)!im",
+                $haystack = mb_scrub($haystack, "UTF-8"),
+                $regex = "~#([\p{L}\p{N}_-]{3,})(?![\p{L}\p{N}_-])~u",
                 $regex_exclude = $regex_exclude
             );
             #endif;
-            if (!empty($step_tags)) $report[] = array("episode" => $episode->getTitle(), "tags" => $step_tags, "pattern" => "[1.1.".($idx+1)."] #tag1, #tag 2, #tag X");
+            if (!empty($step_tags)) $report[] = array("episode" => $episode->getTitle(), "tags" => $step_tags, "pattern" => "[1.1.".($idx+1)."] #tag1 #tag2, #tagX");
             $tags = array_merge($tags, $step_tags); $step_tags = [];
             // 1.2  trying to fetch hashtags in description (round two with shownotes), then in shownotes – 
             //      format "Tags: hashtag, #Hashtag 2, ..."
