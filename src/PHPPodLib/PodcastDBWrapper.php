@@ -414,6 +414,8 @@ class PodcastDBWrapper {
                 $tag_report = print_r($t["report"], 1);
                 $tags = $t["tags"];
             endif;
+            // The same tag is often found twice (e.g. in description and shownotes)
+            $tags = $this->uniqueTags($tags ?? []);
 
             // <-- reporting
             // this is console output for debugging
@@ -523,7 +525,21 @@ class PodcastDBWrapper {
         return $this->clean_and_exclude_from_array($tags, $regex_exclude);
     }
 
-    private function clean_and_exclude_from_array($arr, $test_exclude = null, $remove_empty = true, $trim = true, $ucfirst = true) 
+    // Removes duplicates, ignoring case and surrounding whitespace; keeps the first spelling
+    private function uniqueTags(array $tags): array
+    {
+        $seen = [];
+        $result = [];
+        foreach ($tags as $tag):
+            $key = mb_strtolower(trim((string) $tag));
+            if ($key === "" || isset($seen[$key])) continue;
+            $seen[$key] = true;
+            $result[] = $tag;
+        endforeach;
+        return $result;
+    }
+
+    private function clean_and_exclude_from_array($arr, $test_exclude = null, $remove_empty = true, $trim = true, $ucfirst = true)
     {
         $result = [];
         foreach ($arr as $item):
